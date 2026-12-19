@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#050510">
+  <meta name="description" content="Pilot a neon hovercraft across an alien world in Celestial Drift.">
+  <title>Celestial Drift</title>
+  <style>
+    :root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin: 0; overflow: hidden; background: #050510; color: #fff; user-select: none; }
+    canvas { display: block; position: fixed; inset: 0; }
+    #hud { position: fixed; inset: 0; z-index: 2; display: flex; flex-direction: column; justify-content: space-between; padding: 22px; pointer-events: none; text-shadow: 0 2px 12px #000; }
+    .top { display: flex; justify-content: space-between; gap: 12px; }
+    .panel { min-width: 132px; padding: 12px 18px; background: #071321bb; border: 1px solid #75d9ff44; border-radius: 12px; backdrop-filter: blur(8px); }
+    .panel:last-child { text-align: right; border-color: #ffad6944; }
+    .label { font-size: .68rem; letter-spacing: .2em; color: #a9c5df; }
+    .value { margin-top: 5px; font-size: 1.8rem; font-weight: 750; font-variant-numeric: tabular-nums; }
+    .brand { position: absolute; top: 24px; left: 50%; transform: translateX(-50%); color: #a8ffe0; font-size: .72rem; letter-spacing: .28em; white-space: nowrap; }
+    .bottom { align-self: center; padding: 10px 18px; border: 1px solid #76caff44; border-radius: 999px; background: #071321bb; color: #bddcff; font-size: .78rem; letter-spacing: .04em; backdrop-filter: blur(8px); text-align: center; }
+    #loading { position: fixed; inset: 0; z-index: 5; display: grid; place-content: center; justify-items: center; gap: 18px; background: #050510; transition: opacity .6s; }
+    #loading h1 { margin: 0; font-size: clamp(1.7rem, 5vw, 3rem); letter-spacing: .16em; background: linear-gradient(90deg,#4aff9e,#68aaff,#ff70bd); color: transparent; background-clip: text; }
+    .spinner { width: 42px; height: 42px; border: 3px solid #4aff9e33; border-top-color: #4aff9e; border-radius: 50%; animation: spin .8s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (max-width: 600px) { #hud { padding: 14px; } .panel { min-width: 108px; padding: 10px 12px; } .value { font-size: 1.4rem; } .brand { top: 92px; } .bottom { max-width: 94vw; font-size: .68rem; line-height: 1.5; } }
+  </style>
+  <script type="importmap">
+    {"imports":{"three":"https://unpkg.com/three@0.128.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.128.0/examples/jsm/"}}
+  </script>
+</head>
+<body>
+  <div id="loading"><div class="spinner"></div><h1>CELESTIAL DRIFT</h1><div>PREPARING YOUR SHIP</div></div>
+  <div id="hud" aria-live="off">
+    <div class="top">
+      <div class="panel"><div class="label">VELOCITY</div><div class="value" id="speed">0.0</div></div>
+      <div class="panel"><div class="label">ALTITUDE</div><div class="value" id="altitude">0.0</div></div>
+    </div>
+    <div class="brand">CELESTIAL DRIFT</div>
+    <div class="bottom">WASD / ARROWS · MOVE &nbsp; | &nbsp; SPACE · BOOST &nbsp; | &nbsp; MOUSE · STEER</div>
+  </div>
+  <script type="module">
+    import * as THREE from 'three';
+    import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+    import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+    import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+
+    const cfg = { size: 400, segments: 128, hover: 3, speed: 26, boost: 1.8 };
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x050510);
+    scene.fog = new THREE.FogExp2(0x050510, 0.0035);
+    const camera = new THREE.PerspectiveCamera(65, innerWidth / innerHeight, .1, 1200);
+    camera.position.set(0, 9, 20);
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.toneMapping = THREE.ReinhardToneMapping;
+    renderer.toneMappingExposure = 1.15;
+    document.body.appendChild(renderer.domElement);
+    const composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, camera));
+    composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), .75, .55, .22));
+
+    scene.add(new THREE.AmbientLight(0x7080aa, .8));
+    const sun = new THREE.DirectionalLight(0xffeedd, 1.8);
+    sun.position.set(45, 80, 35);
+    scene.add(sun);
+    const glow = new THREE.PointLight(0x4466ff, 1.5, 180);
+    glow.position.set(-25, 16, -25);
+    scene.add(glow);
+
+    function terrainHeight(x, z) {
+      let h = (Math.sin(x*.12)*Math.cos(z*.1)*1.5 + Math.sin(x*.05+1.2)*Math.cos(z*.07+.5)*3 + Math.sin(x*.25)*.5 + Math.sin(z*.22)*.5 + Math.sin(x*.4+z*.3)*.8 + Math.sin(x*.15-z*.18)*1.2) * 1.8;
+      h += Math.sin(x*.03)*6 + Math.cos(z*.025)*6;
+      const d = Math.hypot(x, z);
+      if (d < 20) h *= d / 20;
+      return Math.max(0, h);
+    }
+    const terrain = new THREE.PlaneGeometry(cfg.size, cfg.size, cfg.segments, cfg.segments);
+    terrain.rotateX(-Math.PI/2);
+    const pos = terrain.attributes.position;
+    const colors = new Float32Array(pos.count * 3);
+    for (let i=0; i<pos.count; i++) {
+      const x=pos.getX(i), z=pos.getZ(i), h=terrainHeight(x,z);
+      pos.setY(i,h);
+      const t=Math.min(h/22,1);
+      colors.set([.08+t*.2, .22+t*.45, .38+t*.52], i*3);
+    }
+    terrain.setAttribute('color', new THREE.BufferAttribute(colors,3));
+    terrain.computeVertexNormals();
+    const ground = new THREE.Mesh(terrain, new THREE.MeshStandardMaterial({ vertexColors:true, roughness:.78, metalness:.16, emissive:0x10243a, emissiveIntensity:.3 }));
+    scene.add(ground);
+    const grid = new THREE.GridHelper(cfg.size,40,0x4aff9e,0x2266aa);
+    grid.position.y=.35;
+    grid.material.transparent=true;
+    grid.material.opacity=.16;
+    scene.add(grid);
+
+    const ship = new THREE.Group();
+    const hull = new THREE.Mesh(new THREE.ConeGeometry(1.15,3.5,6), new THREE.MeshStandardMaterial({ color:0x315577, emissive:0x123352, emissiveIntensity:.7, metalness:.75, roughness:.3 }));
+    hull.rotation.x=Math.PI/2; hull.scale.set(1,.62,1); hull.position.z=-.45; ship.add(hull);
+    const canopy = new THREE.Mesh(new THREE.SphereGeometry(.58,16,12), new THREE.MeshStandardMaterial({ color:0x88ccff, emissive:0x2266aa, emissiveIntensity:1.2, transparent:true, opacity:.84, metalness:.15, roughness:.12 }));
+    canopy.scale.set(1,.52,1.25); canopy.position.set(0,.42,-.75); ship.add(canopy);
+    const wings = new THREE.Mesh(new THREE.BoxGeometry(4.4,.13,.9), new THREE.MeshStandardMaterial({ color:0x1b3550, emissive:0x347dbe, emissiveIntensity:.7, metalness:.7, roughness:.35 }));
+    wings.position.set(0,.02,-.15); ship.add(wings);
+    const thrusters=[];
+    const engineMat=new THREE.MeshStandardMaterial({ color:0xff9a42, emissive:0xff4400, emissiveIntensity:2.4, roughness:.25 });
+    for (const x of [-.7,.7]) { const t=new THREE.Mesh(new THREE.CylinderGeometry(.35,.52,.9,8),engineMat); t.rotation.x=Math.PI/2; t.position.set(x,-.18,1.55); ship.add(t); thrusters.push(t); }
+    const engineLight=new THREE.PointLight(0xff6600,1.8,16); engineLight.position.set(0,0,2.1); ship.add(engineLight);
+    scene.add(ship);
+
+    const starsGeo=new THREE.BufferGeometry(), starPos=new Float32Array(4000*3);
+    for(let i=0;i<starPos.length;i+=3){starPos[i]=(Math.random()-.5)*2000;starPos[i+1]=(Math.random()-.5)*1400;starPos[i+2]=(Math.random()-.5)*2000;}
+    starsGeo.setAttribute('position',new THREE.BufferAttribute(starPos,3));
+    scene.add(new THREE.Points(starsGeo,new THREE.PointsMaterial({color:0xffffff,size:1.1,transparent:true,opacity:.85,blending:THREE.AdditiveBlending})));
+    const particlesGeo=new THREE.BufferGeometry(), particlePos=new Float32Array(500*3), particleColors=new Float32Array(500*3);
+    for(let i=0;i<500;i++){particlePos.set([(Math.random()-.5)*200,Math.random()*38+2,(Math.random()-.5)*200],i*3);const c=new THREE.Color().setHSL(.48+Math.random()*.25,.9,.62);particleColors.set([c.r,c.g,c.b],i*3);}
+    particlesGeo.setAttribute('position',new THREE.BufferAttribute(particlePos,3));particlesGeo.setAttribute('color',new THREE.BufferAttribute(particleColors,3));
+    scene.add(new THREE.Points(particlesGeo,new THREE.PointsMaterial({size:.65,vertexColors:true,transparent:true,blending:THREE.AdditiveBlending,depthWrite:false})));
+
+    const keys=new Set();
+    let pointerX=0,pointerY=0;
+    const velocity=new THREE.Vector3();
+    const player=new THREE.Vector3(0,terrainHeight(0,0)+cfg.hover+4,0);
+    addEventListener('keydown',e=>{if(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code)){keys.add(e.code);e.preventDefault();}});
+    addEventListener('keyup',e=>keys.delete(e.code));
+    addEventListener('blur',()=>keys.clear());
+    addEventListener('mousemove',e=>{pointerX=e.clientX/innerWidth*2-1;pointerY=e.clientY/innerHeight*2-1;});
+    addEventListener('contextmenu',e=>e.preventDefault());
+    addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);composer.setSize(innerWidth,innerHeight);});
+
+    const clock=new THREE.Clock();
+    function animate(){
+      requestAnimationFrame(animate);
+      const dt=Math.min(clock.getDelta(),.05);
+      const forward=(keys.has('KeyW')||keys.has('ArrowUp')?1:0)-(keys.has('KeyS')||keys.has('ArrowDown')?1:0);
+      const sideways=(keys.has('KeyD')||keys.has('ArrowRight')?1:0)-(keys.has('KeyA')||keys.has('ArrowLeft')?1:0);
+      const heading=ship.rotation.y;
+      const accel=cfg.speed*(keys.has('Space')?cfg.boost:1);
+      velocity.x+=(Math.sin(heading)*forward+Math.cos(heading)*sideways)*accel*dt;
+      velocity.z+=(-Math.cos(heading)*forward+Math.sin(heading)*sideways)*accel*dt;
+      velocity.x*=Math.pow(.91,dt*60); velocity.z*=Math.pow(.91,dt*60);
+      player.x=THREE.MathUtils.clamp(player.x+velocity.x*dt,-190,190);
+      player.z=THREE.MathUtils.clamp(player.z+velocity.z*dt,-190,190);
+      const targetY=terrainHeight(player.x,player.z)+cfg.hover;
+      player.y=THREE.MathUtils.damp(player.y,targetY,4,dt);
+      ship.position.copy(player);
+      const speed=Math.hypot(velocity.x,velocity.z);
+      const targetYaw=Math.atan2(velocity.x,-velocity.z)*.55+pointerX*.22;
+      ship.rotation.y=THREE.MathUtils.damp(ship.rotation.y,targetYaw,4,dt);
+      ship.rotation.z=THREE.MathUtils.damp(ship.rotation.z,-velocity.x*.025-pointerX*.18,4,dt);
+      ship.rotation.x=THREE.MathUtils.damp(ship.rotation.x,pointerY*.08,4,dt);
+      const offset=new THREE.Vector3(0,5,13).applyQuaternion(ship.quaternion);
+      camera.position.lerp(player.clone().add(offset).add(new THREE.Vector3(pointerX*2,-pointerY,0)),1-Math.exp(-4*dt));
+      camera.lookAt(player.clone().add(new THREE.Vector3(0,1,-4).applyQuaternion(ship.quaternion)));
+      const targetFov=65+(keys.has('Space')?10:0)+Math.min(speed*.25,8);
+      camera.fov=THREE.MathUtils.damp(camera.fov,targetFov,3,dt);camera.updateProjectionMatrix();
+      const now=clock.elapsedTime;
+      thrusters.forEach((t,i)=>{t.scale.setScalar(.9+Math.sin(now*12+i)*.12);});
+      engineLight.intensity=keys.has('Space')?2.8:1.6;
+      document.querySelector('#speed').textContent=speed.toFixed(1);
+      document.querySelector('#altitude').textContent=Math.max(0,player.y-terrainHeight(player.x,player.z)).toFixed(1);
+      composer.render();
+    }
+    document.querySelector('#loading').style.opacity='0';
+    setTimeout(()=>document.querySelector('#loading').remove(),650);
+    animate();
+  </script>
+</body>
+</html>
